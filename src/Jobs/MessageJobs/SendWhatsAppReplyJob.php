@@ -9,6 +9,7 @@ use Iquesters\SmartMessenger\Models\Channel;
 use Iquesters\SmartMessenger\Models\Message;
 use Iquesters\SmartMessenger\Constants\Constants;
 use Iquesters\SmartMessenger\Services\AgentResolverService;
+use Iquesters\SmartMessenger\Services\MessagingRuntimeOwnership;
 
 class SendWhatsAppReplyJob extends BaseJob
 {
@@ -22,6 +23,29 @@ class SendWhatsAppReplyJob extends BaseJob
 
     public function process(): void
     {
+        // The fence, at the last point a send can still be stopped.
+        //
+        // The two checks above this one (the webhook job and the outbound
+        // job) stop work being created for a migrated channel. This one stops
+        // work that was ALREADY in the queue when the channel was migrated -
+        // which is the realistic case, because the cutover drains the queue
+        // and a drain is never instantaneous.
+        //
+        // Returning without sending leaves an operator command in
+        // `dispatched` rather than failing it: the Python runtime owns that
+        // command now and will re-validate and send it, so failing it here
+        // would show the operator an error for a reply that is about to go.
+        if (!app(MessagingRuntimeOwnership::class)
+                ->laravelMayProcessChannelId($this->inboundMessage->channel_id)) {
+            $this->logInfo('Skipping WhatsApp send: this channel is not owned by the Laravel messaging runtime' . $this->ctx([
+                'inbound_message_id' => $this->inboundMessage->id,
+                'channel_id' => $this->inboundMessage->channel_id,
+                'payload_type' => $this->payload['type'] ?? null,
+                'has_operator_command' => !empty($this->payload['_operator_command_uid']),
+            ]));
+            return;
+        }
+
         $commandUid = $this->payload['_operator_command_uid'] ?? null;
         if (!$commandUid) {
             if (($this->payload['_actor'] ?? null) === 'ai'
