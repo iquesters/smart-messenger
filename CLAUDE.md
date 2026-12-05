@@ -1,0 +1,42 @@
+# smart-messenger — engineering instructions
+
+<!-- BEGIN IQUESTERS ENGINEERING STANDARD v1 -->
+## Mandatory Iquesters engineering standard (Codex and Claude)
+
+Applies to every code generation, implementation, refactor, review, test, and release. Read repository and nested instructions and existing architecture before editing. Preserve existing behavior, tenant isolation and API contracts; report conflicts rather than silently overriding stricter repository rules. These rules are mandatory, not suggestions.
+
+### 1. Reuse chatbot-commons for Python infrastructure
+- For Python services, workers, agents, libraries and scripts in the chatbot/KnorAI platform, use the existing `chatbot-commons` package for logging, configuration/environment properties, database sessions/engines and shared utilities where provided. Inspect the installed/pinned version and existing callers first. Do not reinvent these facilities or copy their implementation.
+- Configure logging through `chatbot_commons.logging_config.configure_logging` and obtain module loggers through the existing `get_logger` API (including `chatbot_commons.logging_config_chatbot.get_logger` when message correlation is needed). Follow repository conventions and use the shared context helpers.
+- Resolve environment-specific settings through `chatbot_commons.config.settings` and the established configuration/property loader; keep one authoritative configuration path. Do not scatter `os.getenv`, duplicate settings classes, hardcode endpoints, credentials, tenant IDs, paths, model names, timeouts or feature switches, or introduce implicit production fallbacks. Preserve documented dynamic configuration semantics; validate required values at the correct boundary.
+- Use shared database configuration and injected sessions; never construct an alternate engine/session factory in feature code. Respect existing transaction ownership and tenant-scoped queries.
+- Extend Commons through a dedicated reviewed change if a shared capability is missing; consume an immutable released revision. Commons itself must implement and reuse its own facilities, never depend on itself. Non-Python components use the equivalent established stack-native facilities, not a Python dependency. For isolated Python projects where Commons is unavailable, document the gap and propose an explicit migration instead of introducing a competing framework or breaking the project.
+
+### 2. Logging, observability and debugging
+- Add rich, structured, actionable logs for all new or materially changed workflows: entry/exit, meaningful decisions and branches, state transitions, external calls, retries, timeouts, database operations, worker/job outcomes, and failure paths. Include operation/event name, safe correlation/request/message/session/job/tenant identifiers, duration, counts, status and error type as applicable. Propagate correlation context across services.
+- Use DEBUG for detailed diagnostic steps, INFO for significant progress/outcomes, WARNING for recoverable degradation, ERROR/exception for failures. Preserve traceback context where safe; avoid silent exceptions, duplicate logs, unbounded payloads, excessive loop logging and unnecessary performance overhead. Logs must be useful enough to trace a failed request end to end.
+- Never log secrets, tokens, credentials, personal/customer message data, raw prompts, sensitive SQL parameters or full request/response bodies. Redact sensitive information; use safe identifiers and metadata. Never expose internal stack traces to customers.
+
+### 3. Design, OOP and readable code
+- Follow object-oriented design and SOLID principles where appropriate: single responsibility, encapsulation, clear interfaces, composition, dependency injection and testable boundaries. Prefer simple functions for pure/stateless operations; do not invent classes, patterns or abstractions without a real need.
+- Preserve the existing layering (e.g. router/controller -> service -> repository/client); keep business logic out of transport, persistence and presentation layers. Reuse existing modules and contracts before creating new ones. Avoid circular dependencies, duplicated logic, god classes, long methods and unrelated refactors.
+- Use meaningful, domain-specific names for variables, parameters, constants, functions, classes and files. Avoid unexplained abbreviations, magic numbers, misleading names, hidden side effects and ambiguous boolean flags. Use consistent naming and small cohesive functions; favor clarity over cleverness.
+- Use type annotations for Python public APIs, functions/methods and non-obvious data structures; validate external data at boundaries. Follow repo formatting/linting conventions and appropriate language-native equivalents.
+
+### 4. Documentation is part of implementation
+- Document every new or materially changed function/method and class with a concise docstring explaining purpose, inputs/outputs, important invariants, errors, side effects and concurrency/transaction behavior when relevant. Add comments for non-obvious decisions, complex logic and variable meanings/units; meaningful names and types should explain straightforward variables. Do not add boilerplate comments that merely repeat code.
+- Document public APIs, configuration/property names, defaults, required/optional values, example requests, operational behavior, diagrams for significant flows, migration/release/rollback instructions and how to run tests. Update existing README/docs in the same change; never include real secrets.
+- Keep documentation synchronized with actual code. Before a PR, summarize the purpose, affected components, compatibility impact, test evidence and known limitations.
+
+### 5. Deterministic dependencies and release safety
+- Pin every direct and transitive production dependency to exact versions in a committed, target-platform lockfile or constraints file; prefer hash-verified lockfiles. Libraries may declare compatible ranges for consumers, but their tested/deployed environments must be locked. Pin Python/runtime and build tooling and use immutable image digests where practical.
+- Apply the same platform-specific constraints to every install, including Docker layers, private dependencies, CI, test and deployment builds. Pin internal Git packages (including Commons) to immutable reviewed commit SHAs, never moving branches. Do not silently upgrade dependencies during unrelated feature work. Upgrade through a dedicated reviewed PR with compatibility/security and regression evidence.
+- Check the resolved environment against its lock/constraints and run `pip check` (or equivalent). Do not bypass failing dependency checks or loosen constraints just to make CI pass.
+- API services must exercise a real HTTP request through ASGI/server middleware before image publication and verify actual readiness/health after deployment. Workers must exercise their real execution path and readiness contract. Preserve the last known-good immutable artifact and configuration for rollback; never report a release successful if health checks fail. Do not roll back databases for a dependency-only incident.
+- Incident reference: Core v0.0.115 (2026-12-04) silently upgraded OpenTelemetry API from 1.45.3 to 1.46.0, crashing FastAPI 0.165.1 on every HTTP request. Core PR #186 restored dependency discipline and HTTP readiness checks. The exact versions are incident evidence, not universal pins for unrelated services.
+
+### 6. Testing, review and definition of done
+- Add regression tests that fail with the original defect and pass with the fix. Test actual entrypoints and wiring, not only isolated helpers. Cover happy/error paths, missing config, tenant boundaries, retries and backward compatibility as applicable. Use realistic fixtures; never send live messages, mutate production data or expose secrets during tests without explicit approval.
+- Run relevant unit/integration/contract tests, lint/type checks and dependency/runtime smoke tests; inspect CI and resolve blocking review findings. Never claim tests passed unless verified. Do not bypass protections or silently suppress failures.
+- Before merging, check existing callers and deployments; report remaining blockers, decisions, incomplete tests and rollout risks. A documentation-only policy update does not itself enforce CI or remediate existing dependency drift: implement missing gates and dependency changes in separate reviewed work.
+<!-- END IQUESTERS ENGINEERING STANDARD v1 -->
