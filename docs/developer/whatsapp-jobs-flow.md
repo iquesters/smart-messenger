@@ -320,3 +320,7 @@ Structured context is appended in log messages using the local `ctx(...)` helper
 - `src/Jobs/MessageJobs/ForwardToAgentJob.php`
 - `src/Jobs/MessageJobs/SendWhatsAppReplyJob.php`
 - `src/Jobs/MessageJobs/StatusUpdateJob.php`
+
+
+### Shared conversation audience (database 0007)
+The Laravel customer `Message` and `ChatSession` Eloquent models apply a mandatory LEGACY/CUSTOMER global scope, including the queue restoration path. Staff history belongs to Util, not these customer models. Deploy only after the externally owned Util migration 0007 has been verified; do not add another Laravel migration or enable staff writes until the coordinated release gates are green.
