@@ -116,4 +116,26 @@ class ChatSessionLookupServiceTest extends TestCase
         $this->assertSame('chatbot-uid-session', $session->session_id);
         $this->assertNotSame('123', $session->integration_id);
     }
+
+    /** @test */
+    public function it_never_loads_staff_sessions_even_through_queue_restoration(): void
+    {
+        DB::table('chat_sessions')->insert([
+            ['session_id' => 'customer', 'contact_uid' => 'contact-1',
+             'integration_id' => 'chatbot-uid-1', 'conversation_type' => 'CUSTOMER',
+             'context_json' => '[]', 'created_at' => now()->subMinute(),
+             'last_active_at' => now()->subMinute(), 'expires_at' => null],
+            ['session_id' => 'staff', 'contact_uid' => 'contact-1',
+             'integration_id' => 'chatbot-uid-1', 'conversation_type' => 'STAFF',
+             'context_json' => '[]', 'created_at' => now(),
+             'last_active_at' => now(), 'expires_at' => null],
+        ]);
+
+        $model = new \Iquesters\SmartMessenger\Models\ChatSession();
+        $this->assertSame('customer', app(ChatSessionLookupService::class)
+            ->findLatestActive('contact-1', 'chatbot-uid-1')->session_id);
+        $this->assertNull($model->newQuery()->find('staff'));
+        $this->assertNull($model->newQueryForRestoration('staff')->first());
+        $this->assertSame('customer', $model->newQueryForRestoration('customer')->first()->session_id);
+    }
 }

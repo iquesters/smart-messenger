@@ -3,9 +3,12 @@
 namespace Iquesters\SmartMessenger\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Iquesters\SmartMessenger\Models\Concerns\CustomerConversationAudience;
 
 class ChatSession extends Model
 {
+    use CustomerConversationAudience;
+
     protected $table = 'chat_sessions';
 
     protected $primaryKey = 'session_id';

@@ -3,6 +3,7 @@
 namespace Iquesters\SmartMessenger\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Iquesters\SmartMessenger\Models\Concerns\CustomerConversationAudience;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -11,7 +12,7 @@ use Iquesters\Integration\Models\Integration;
 
 class Message extends Model
 {
-    use HasFactory;
+    use HasFactory, CustomerConversationAudience;
 
     protected $fillable = [
         'channel_id',
