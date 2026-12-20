@@ -48,6 +48,24 @@ reply delivery, projection credit and status updates without contacting Meta.
 Real MariaDB lock contention and controlled device delivery remain release
 validation tasks.
 
+## Human agents work only in the KnorAI app
+
+Laravel no longer forwards customer messages or chatbot handover summaries to
+agents' personal WhatsApp numbers, and no longer sends the Telegram
+"No active agent found" fallback. `ForwardToAgentJob` is kept, with its
+original arguments, so jobs already queued, channel workflows that list it and
+existing callers keep working, but it only logs that the forward was skipped.
+Agents read and answer handed-over conversations in the KnorAI app (Operator
+Inbox, replies through `OperatorReplyJob`) or the Laravel chat panel.
+
+An agent's WhatsApp reply that quotes a previously forwarded message is no
+longer relayed to the customer; it is treated as an ordinary inbound message.
+
+Unchanged: while a human owns the conversation, `ForwardToChatbotJob` still
+skips chatbot-core and `SendWhatsAppReplyJob` still suppresses queued AI
+replies. Keep the `queues` row named `ForwardToAgentJob`:
+`ProcessChatbotResponseJob` uses it to recognise a chatbot handover action.
+
 ## Scope
 
 - This document describes the current WhatsApp async flow from webhook receipt to outbound reply persistence.
@@ -63,9 +81,7 @@ validation tasks.
 4. `NewMessageJob` runs:
    - saves the inbound message through `SaveMessageHelper`
    - creates or updates the contact
-   - checks whether the message is an agent reply to a previously forwarded message
-   - if it is an agent reply, dispatches `SendWhatsAppReplyJob` back to the original customer and stops
-   - otherwise resolves workflow jobs from channel workflow metadata
+   - resolves workflow jobs from channel workflow metadata
    - if nothing is configured, falls back to `ForwardToChatbotJob`
 5. `ForwardToChatbotJob` prepares the chatbot v3 request and calls:
    - `https://api-chatbot.iquesters.com/api/chat/v3`
@@ -96,11 +112,9 @@ validation tasks.
      - `chatbot_handover_action_id`
      - `chatbot_handover_summary`
    - dispatches `ForwardToAgentJob`
-10. `ForwardToAgentJob` resolves active support agent numbers for the channel.
-    - for normal forwarding, it forwards the inbound content to active agents
-    - for handover, it builds a structured handover text using chatbot summary data
-    - if no active agent is found, it does not dispatch `SendWhatsAppReplyJob`
-    - instead it sends a temporary Telegram fallback notification using the channel's active integration context
+10. `ForwardToAgentJob` only logs that the forward to human agents was skipped.
+    - it sends nothing to agents' WhatsApp numbers and no Telegram fallback
+    - agents handle the conversation in the KnorAI app
 11. `SendWhatsAppReplyJob` sends the final outbound reply to Meta Graph API and then stores the outbound `messages` row.
     - it saves `integration_id`
     - it supports text and image payloads
@@ -148,10 +162,7 @@ Only then does it dispatch `NewMessageJob`.
 - download and store supported media
 - create or update the contact
 
-Then it:
-
-- handles agent-reply routing if the inbound message references a previously forwarded message
-- otherwise dispatches workflow jobs
+Then it dispatches workflow jobs.
 
 ## Chatbot Reply Path
 
@@ -244,17 +255,9 @@ For handover it also:
 - resolves the contact for the inbound message
 - dispatches `ForwardToAgentJob` with handover context
 
-`ForwardToAgentJob` then:
-
-- resolves active support agent numbers through `AgentResolverService`
-- builds either a regular forward payload or a chatbot handover payload
-- dispatches `SendWhatsAppReplyJob` to each active agent
-
-If no agent is active:
-
-- it resolves the active integration from the channel
-- reads `telegram_chat_id`
-- sends a temporary Telegram fallback notification
+`ForwardToAgentJob` then only logs that the forward was skipped. It sends
+nothing to agents' WhatsApp numbers and no Telegram fallback; agents handle
+the conversation in the KnorAI app.
 
 ## Return To Bot Path
 

@@ -48,7 +48,7 @@
 - `JobProcessedListener` persists successful jobs into `completed_jobs`. This is separate from Laravel's default `failed_jobs` handling.
 - `JobReleasedAfterExceptionListener` intentionally waits before restarting queue processing. This means the listener itself blocks for the retry window.
 - `ProcessChatbotResponseJob` now queues chatbot replies by dispatching a `Bus::chain(...)` of `SendWhatsAppReplyJob` instances, so those replies should appear as normal queued jobs instead of `sync` jobs when the queue connection is asynchronous.
-- `ForwardToAgentJob` can complete with a no-active-agent Telegram fallback and still be followed by a later `SendWhatsAppReplyJob`, because that reply may already have been queued separately by `ProcessChatbotResponseJob`.
+- `ForwardToAgentJob` completes without sending anything (agent forwarding to WhatsApp and the Telegram fallback are disabled). A `SendWhatsAppReplyJob` may still follow it, because the chatbot's own reply to the customer is queued separately by `ProcessChatbotResponseJob`.
 
 ## Operational Notes
 - Most listeners are observability-only and use the `Loggable` trait for `logMethodStart()`, `logMethodEnd()`, and level-specific logs.

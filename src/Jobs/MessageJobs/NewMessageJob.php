@@ -8,7 +8,6 @@ use Iquesters\Foundation\Jobs\BaseJob;
 use Iquesters\Integration\Models\Integration;
 use Iquesters\SmartMessenger\Constants\Constants;
 use Iquesters\SmartMessenger\Models\Channel;
-use Iquesters\SmartMessenger\Models\Message;
 use Iquesters\SmartMessenger\Services\ChatbotIntegrationResolverService;
 
 // | Scenario                 | Result                |
@@ -94,9 +93,9 @@ class NewMessageJob extends BaseJob
                 return;
             }
 
-            if ($this->shouldRouteAgentReply() && $this->routeAgentReply($savedMessage)) {
-                return; // stop workflow execution
-            }
+            // Agents no longer reply from WhatsApp by quoting a forwarded
+            // message; they reply from the KnorAI app (OperatorReplyJob).
+            // Every inbound message therefore goes through the workflow.
 
             if (!$savedMessage) {
                 $this->logWarning('Message could not be saved, stopping processing' . $this->ctx([
@@ -352,20 +351,6 @@ class NewMessageJob extends BaseJob
         return $class;
     }
 
-    protected function detectAgentReply(): ?Message
-    {
-        $msg = $this->rawPayload['entry'][0]['changes'][0]['value']['messages'][0] ?? null;
-
-        if (!$msg || empty($msg['context']['id'])) {
-            return null;
-        }
-
-        return Message::where(
-            'message_id',
-            $msg['context']['id']
-        )->first();
-    }
-
     protected function detectPlatform(): string
     {
         return isset($this->message['message_id']) ? 'telegram' : 'whatsapp';
@@ -374,205 +359,6 @@ class NewMessageJob extends BaseJob
     protected function getInboundMessageIdentifier(): string
     {
         return (string) ($this->message['id'] ?? $this->message['message_id'] ?? 'unknown');
-    }
-
-    protected function shouldRouteAgentReply(): bool
-    {
-        return $this->platform === 'whatsapp';
-    }
-    
-    protected function routeAgentReply($savedMessage): bool
-    {
-        $this->logInfo('Checking if message is agent reply' . $this->ctx([
-            'saved_message_id' => $savedMessage->id ?? null
-        ]));
-
-        $forwardedMessage = $this->detectAgentReply();
-
-        if (!$forwardedMessage) {
-            $this->logInfo('Not an agent reply: no forwarded message context found' . $this->ctx([
-                'saved_message_id' => $savedMessage->id ?? null,
-            ]));
-            return false;
-        }
-
-        $this->logInfo('Forwarded message detected' . $this->ctx([
-            'forwarded_message_id' => $forwardedMessage->id
-        ]));
-
-        $originalId = $forwardedMessage->getMeta('forwarded_from');
-
-        if (!$originalId) {
-            $this->logWarning('Forwarded message missing original reference' . $this->ctx([
-                'forwarded_message_id' => $forwardedMessage->id
-            ]));
-            return false;
-        }
-
-        $originalMessage = Message::find($originalId);
-
-        if (!$originalMessage) {
-            $this->logWarning('Original customer message not found' . $this->ctx([
-                'original_id' => $originalId
-            ]));
-            return false;
-        }
-
-        // 🔥 Detect agent user
-        $agent = $this->detectAgentUser();
-
-        if (!$agent) {
-            $this->logWarning('Agent reply detected but no matching user found' . $this->ctx([
-                'phone_from_payload' => $this->rawPayload['entry'][0]['changes'][0]['value']['messages'][0]['from'] ?? null
-            ]));
-        } else {
-            $this->logInfo('Agent identified successfully' . $this->ctx([
-                'agent_id' => $agent->id,
-                'agent_phone' => $agent->phone
-            ]));
-        }
-
-        $this->logInfo('Routing agent reply to customer' . $this->ctx([
-            'agent_msg_id' => $savedMessage->id,
-            'customer_msg_id' => $originalMessage->id,
-            'to' => $originalMessage->from,
-            'agent_id' => $agent?->id
-        ]));
-
-        $payload = $this->buildAgentReplyPayload($savedMessage);
-        if (!$payload) {
-            $this->logWarning('Agent reply payload could not be built' . $this->ctx([
-                'agent_msg_id' => $savedMessage->id,
-                'message_type' => $savedMessage->message_type,
-            ]));
-            return false;
-        }
-
-        $payload['to_override'] = $originalMessage->from;
-        $payload['created_by_override'] = $agent?->id;
-
-        SendWhatsAppReplyJob::dispatch($savedMessage, $payload);
-
-        return true;
-    }
-
-    protected function buildAgentReplyPayload(Message $savedMessage): ?array
-    {
-        if ($savedMessage->message_type === 'text') {
-            return [
-                'type' => 'text',
-                'text' => $savedMessage->content,
-            ];
-        }
-
-        if ($savedMessage->message_type === 'image') {
-            $mediaPath = $savedMessage->getMeta('media_path');
-            $mediaUrl = $savedMessage->getMeta('media_url');
-            $mimeType = $savedMessage->getMeta('media_mime_type');
-            $size = $savedMessage->getMeta('media_size');
-
-            if (!$mediaPath || !$mimeType) {
-                $this->logWarning('Agent image reply missing stored media meta' . $this->ctx([
-                    'agent_msg_id' => $savedMessage->id,
-                    'has_path' => !empty($mediaPath),
-                    'has_mime' => !empty($mimeType),
-                ]));
-                return null;
-            }
-
-            $caption = '';
-            $content = json_decode($savedMessage->content, true);
-            if (is_array($content) && array_key_exists('caption', $content)) {
-                $caption = (string) ($content['caption'] ?? '');
-            }
-
-            $caption = $this->stripForwardedCaptionPrefix($caption);
-
-            return [
-                'type' => 'image',
-                'caption' => $caption,
-                'stored_media' => [
-                    'driver' => $savedMessage->getMeta('media_driver') ?? 'local',
-                    'path' => $mediaPath,
-                    'url' => $mediaUrl,
-                    'mime_type' => $mimeType,
-                    'size' => $size,
-                ],
-            ];
-        }
-
-        return [
-            'type' => 'text',
-            'text' => $savedMessage->content,
-        ];
-    }
-
-    protected function stripForwardedCaptionPrefix(string $caption): string
-    {
-        $caption = trim($caption);
-
-        if ($caption === '') {
-            return '';
-        }
-
-        if (!preg_match('/^Forwarded from\s*\d+/i', $caption)) {
-            return $caption;
-        }
-
-        $parts = preg_split("/\r?\n\r?\n/", $caption, 2);
-        if (is_array($parts) && count($parts) === 2) {
-            return trim($parts[1]);
-        }
-
-        return '';
-    }
-
-    protected function detectAgentUser(): ?User
-    {
-        $msg = $this->rawPayload['entry'][0]['changes'][0]['value']['messages'][0] ?? null;
-
-        if (!$msg) {
-            $this->logWarning('Agent detection failed: message payload missing');
-            return null;
-        }
-
-        $agentPhone = $msg['from'] ?? null;
-
-        if (!$agentPhone) {
-            $this->logWarning('Agent detection failed: phone missing in payload');
-            return null;
-        }
-
-        $this->logInfo('Attempting agent lookup' . $this->ctx([
-            'raw_phone' => $agentPhone
-        ]));
-
-        // normalize incoming phone
-        $normalizedIncoming = $this->normalizePhoneNumber($agentPhone);
-
-        $this->logInfo('Normalized incoming phone' . $this->ctx([
-            'normalized' => $normalizedIncoming
-        ]));
-
-        // fetch users and compare normalized phones
-        $user = User::get()->first(function ($u) use ($normalizedIncoming) {
-            $dbPhone = $this->normalizePhoneNumber($u->phone);
-            return $dbPhone === $normalizedIncoming;
-        });
-
-        if (!$user) {
-            $this->logWarning('No user found for agent phone after normalization' . $this->ctx([
-                'normalized_phone' => $normalizedIncoming
-            ]));
-            return null;
-        }
-
-        $this->logInfo('Agent user matched' . $this->ctx([
-            'user_id' => $user->id,
-            'phone' => $user->phone
-        ]));
-
-        return $user;
     }
 
     protected function normalizePhoneNumber(?string $phone): string
