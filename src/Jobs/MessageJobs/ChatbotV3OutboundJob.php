@@ -5,6 +5,7 @@ namespace Iquesters\SmartMessenger\Jobs\MessageJobs;
 use Iquesters\Foundation\Jobs\BaseJob;
 use Iquesters\SmartMessenger\Models\Message;
 use Iquesters\SmartMessenger\Services\ChatbotIntegrationResolverService;
+use Iquesters\SmartMessenger\Services\MessagingRuntimeOwnership;
 
 class ChatbotV3OutboundJob extends BaseJob
 {
@@ -49,6 +50,20 @@ class ChatbotV3OutboundJob extends BaseJob
 
             if (!$this->inboundMessage) {
                 throw new \RuntimeException("Inbound message not found for message_id={$messageId}");
+            }
+
+            // The fence, on the channel the inbound message was received on.
+            // chatbot-util decides the same thing at its enqueue endpoint, so
+            // for a migrated channel this job should never be created; this is
+            // the check that makes "should never" into "cannot".
+            if (!app(MessagingRuntimeOwnership::class)
+                    ->laravelMayProcessChannelId($this->inboundMessage->channel_id)) {
+                $this->logInfo('Skipping chatbot V3 outbound: this channel is not owned by the Laravel messaging runtime' . $this->ctx([
+                    'queue_message_id' => $messageId,
+                    'inbound_message_id' => $this->inboundMessage->id,
+                    'channel_id' => $this->inboundMessage->channel_id,
+                ]));
+                return;
             }
 
             $this->integrationId = $this->resolveChatbotIntegrationIdFromInboundMessage();

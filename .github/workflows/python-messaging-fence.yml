@@ -1,0 +1,78 @@
+# The single-writer fence between this runtime and the Python messaging one.
+#
+# Scoped to one test file on purpose. The package suite cannot run green on
+# `main`: `2025_02_04_000006_add_integration_id_to_messages_table.php` sorts
+# before `2025_12_11_000002_create_messages_table.php`, so the ALTER runs
+# before the CREATE and 36 of 91 tests die with "no such table: messages".
+# A workflow that ran everything would be red for a reason that has nothing to
+# do with this change, and would therefore be ignored.
+#
+# This file's test builds its own schema (tests/Concerns/CreatesMessagingTables)
+# and so can be green, which is the point: the fence is a release blocker for
+# the WhatsApp migration, and "it passed on someone's laptop" is not evidence
+# for a check that prevents sending a customer the same answer twice.
+name: Python messaging fence
+
+on:
+  pull_request:
+    paths:
+      - 'src/Services/MessagingRuntimeOwnership.php'
+      - 'src/Jobs/WhatsAppWHJob.php'
+      - 'src/Jobs/MessageJobs/ChatbotV3OutboundJob.php'
+      - 'src/Jobs/MessageJobs/SendWhatsAppReplyJob.php'
+      - 'tests/Feature/Jobs/MessagingRuntimeFenceTest.php'
+      - 'tests/Concerns/CreatesMessagingTables.php'
+      - '.github/workflows/python-messaging-fence.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-messaging-fence-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: The fence must hold
+        run: vendor/bin/phpunit tests/Feature/Jobs/MessagingRuntimeFenceTest.php --do-not-cache-result
+
+      - name: Every assertion must have run
+        # A phpunit run that collected nothing exits 0. Without this, deleting
+        # the test file would turn this check green - which is the shape of
+        # failure a fence must not have.
+        run: |
+          set -euo pipefail
+          vendor/bin/phpunit tests/Feature/Jobs/MessagingRuntimeFenceTest.php \
+            --do-not-cache-result --log-junit /tmp/fence.xml >/dev/null
+          php -r '
+            $x = new DOMDocument();
+            $x->load("/tmp/fence.xml");
+            $cases = $x->getElementsByTagName("testcase")->length;
+            $failures = $x->getElementsByTagName("failure")->length;
+            $errors = $x->getElementsByTagName("error")->length;
+            if ($cases < 12) {
+              fwrite(STDERR, "only {$cases} fence tests ran; expected at least 12\n");
+              exit(1);
+            }
+            if ($failures || $errors) {
+              fwrite(STDERR, "fence tests reported {$failures} failures, {$errors} errors\n");
+              exit(1);
+            }
+            echo "{$cases} fence tests ran, none failed\n";
+          '

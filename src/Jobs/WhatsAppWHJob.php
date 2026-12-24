@@ -6,6 +6,7 @@ use Iquesters\SmartMessenger\Constants\Constants;
 use Iquesters\SmartMessenger\Models\Channel;
 use Iquesters\SmartMessenger\Jobs\MessageJobs\NewMessageJob;
 use Iquesters\SmartMessenger\Jobs\MessageJobs\StatusUpdateJob;
+use Iquesters\SmartMessenger\Services\MessagingRuntimeOwnership;
 
 class WhatsAppWHJob extends WHJob
 {
@@ -75,6 +76,24 @@ class WhatsAppWHJob extends WHJob
             return;
         }
 
+        // Fenced as well, and for a sharper reason than the inbound path:
+        // StatusUpdateJob writes whatever status arrives with no monotonicity
+        // check, so an unfenced late `sent` callback would overwrite a `read`
+        // the Python path had already recorded - a delivery state going
+        // backwards in the Operator Inbox.
+        $channel = Channel::where('uid', $this->channelUid)
+            ->where('status', Constants::ACTIVE)
+            ->with(['metas', 'provider'])
+            ->first();
+
+        if (!app(MessagingRuntimeOwnership::class)->laravelMayProcess($channel)) {
+            $this->logInfo('Skipping WhatsApp status update: this channel is not owned by the Laravel messaging runtime' . $this->ctx([
+                'channel_uid' => $this->channelUid,
+                'status_count' => count($statuses),
+            ]));
+            return;
+        }
+
         // Dispatch StatusUpdateJob
         StatusUpdateJob::dispatch($statuses);
 
@@ -115,6 +134,21 @@ class WhatsAppWHJob extends WHJob
         if (!$channel) {
             $this->logWarning('Channel not found or inactive' . $this->ctx([
                 'channel_uid' => $this->channelUid,
+            ]));
+            return;
+        }
+
+        // The single-writer fence. A channel handed to the Python messaging
+        // runtime must not be processed here as well: the result would be two
+        // answers to one customer question, which cannot be taken back.
+        //
+        // Checked AFTER the channel is resolved and BEFORE anything is saved,
+        // because the marker is per channel and the channel is what the
+        // webhook URL named.
+        if (!app(MessagingRuntimeOwnership::class)->laravelMayProcess($channel)) {
+            $this->logInfo('Skipping WhatsApp webhook: this channel is not owned by the Laravel messaging runtime' . $this->ctx([
+                'channel_uid' => $this->channelUid,
+                'channel_id' => $channel->id,
             ]));
             return;
         }
