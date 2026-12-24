@@ -15,6 +15,7 @@ trait CreatesChatSessionsTable
 
         Schema::create('chat_sessions', function (Blueprint $table) {
             $table->string('session_id')->primary();
+            $table->string('conversation_type', 16)->default('LEGACY');
             $table->string('contact_uid')->nullable()->index();
             $table->string('integration_id')->index();
             $table->longText('context_json')->nullable();
